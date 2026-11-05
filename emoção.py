@@ -5,7 +5,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import os
-os.environ["QT_QPA_PLATFORM"] = "xcb"
+import sys
+if sys.platform.startswith("linux"):
+    os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
 
 import cv2
 from deepface import DeepFace
