@@ -14,9 +14,14 @@ from deepface import DeepFace
 
 
 CAMERA = 0
-INTERVALO_ANALISE_INICIAL = 10.0
-FPS_ANALISE_MUSICA = 5.0
-DETECTOR = "opencv"
+# Ajuste a frequência: intervalo inicial em segundos e análises por segundo durante a música.
+INTERVALO_ANALISE_INICIAL = 1.0
+FPS_ANALISE_MUSICA = 5.0  # use 5 a 10; mais análises exigem mais processamento
+# Reduzir a resolução acelera a análise; aumente se a detecção ficar imprecisa.
+LARGURA_CAMERA = 1920
+ALTURA_CAMERA = 1080
+# Detector mais robusto para rostos pequenos ou fora de posição frontal.
+DETECTOR = "retinaface"
 
 # Coloque suas músicas em subpastas com estes nomes:
 # ~/Músicas/Emocoes/feliz, triste, raiva, medo, nojo, surpresa, neutro
@@ -54,16 +59,27 @@ def musica_esta_tocando():
 
 def analisar_frame(frame):
     """Analisa um quadro e retorna as emoções detectadas, ou None sem rosto."""
+    # OpenCV entrega BGR; DeepFace espera imagens no formato RGB.
+    frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
     resultados = DeepFace.analyze(
-        img_path=frame,
+        img_path=frame_rgb,
         actions=["emotion"],
         detector_backend=DETECTOR,
         enforce_detection=False,
         silent=True,
     )
-    resultado = resultados[0]
+    if not resultados:
+        return None
 
-    if resultado.get("face_confidence", 1) <= 0:
+    resultado = resultados[0] if isinstance(resultados, list) else resultados
+    regiao_detectada = resultado.get("region") or {}
+
+    if (
+        resultado.get("face_confidence", 0) <= 0
+        or regiao_detectada.get("w", 0) <= 0
+        or regiao_detectada.get("h", 0) <= 0
+        or "emotion" not in resultado
+    ):
         return None
 
     return {
@@ -71,7 +87,7 @@ def analisar_frame(frame):
             chave: float(valor)
             for chave, valor in resultado["emotion"].items()
         },
-        "regiao": resultado["region"],
+        "regiao": regiao_detectada,
     }
 
 
@@ -141,8 +157,8 @@ if not cap.isOpened():
 
 
 # Configuração máxima conhecida da câmera
-cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+cap.set(cv2.CAP_PROP_FRAME_WIDTH, LARGURA_CAMERA)
+cap.set(cv2.CAP_PROP_FRAME_HEIGHT, ALTURA_CAMERA)
 cap.set(cv2.CAP_PROP_FPS, 30)
 
 
