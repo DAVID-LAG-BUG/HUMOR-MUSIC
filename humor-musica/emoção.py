@@ -385,7 +385,7 @@ if processo_musica is not None and processo_musica.poll() is None:
 
         # fazer com que o codigo ao longo de um certo tempo da musica ,capture cerca 5-10fps para calcular a emoção e ao final da musica fazer uma media de humor, e tocar a musica de acordo com o resultado da media
         
-        # faze r como que tenha uma base de dados onde , reconheca apenas o seu "dono", para que evite que outras pessoas possam interromper o gosto e emoçõa do "dono"
+        # fazer como que tenha uma base de dados onde , reconheca apenas o seu "dono", para que evite que outras pessoas possam interromper o gosto e emoçõa do "dono"
 
         
         
