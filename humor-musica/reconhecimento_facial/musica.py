@@ -4,6 +4,8 @@ import random
 import subprocess
 from pathlib import Path
 
+from . import configuracoes as cfg
+
 EXTENSOES_AUDIO = {".mp3", ".ogg", ".wav", ".flac", ".m4a", ".opus", ".aac"}
 ROTULOS = {
     "angry": "raiva", "disgust": "nojo", "fear": "medo",
@@ -14,7 +16,10 @@ ROTULOS = {
 
 class MusicController:
     def __init__(self, music_dir=None):
-        self.music_dir = Path(music_dir or (Path.home() / "Músicas" / "Emocoes"))
+        self.music_dir = Path(music_dir) if music_dir is not None else cfg.ROOT / "MUSICAS"
+        self.music_dir.mkdir(parents=True, exist_ok=True)
+        for emotion_folder in ROTULOS.values():
+            (self.music_dir / emotion_folder).mkdir(exist_ok=True)
         self.process = None
         self.samples = []
 

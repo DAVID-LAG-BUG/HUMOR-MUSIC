@@ -10,15 +10,24 @@ import numpy as np
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QDoubleSpinBox, QFormLayout, QHBoxLayout,
-    QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton, QSpinBox,
-    QTabWidget, QVBoxLayout, QWidget, QProgressBar,
+    QApplication, QCheckBox, QDialog, QDoubleSpinBox, QFormLayout, QHBoxLayout,
+    QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton, QSpinBox, QInputDialog,
+    QScrollArea, QTabWidget, QVBoxLayout, QWidget, QProgressBar,
 )
 
 from reconhecimento_facial import configuracoes as cfg
 from reconhecimento_facial.face_engine import FaceEngine
 from reconhecimento_facial.cadastro import POSE_INSTRUCTIONS, pose_matches, image_quality_ok
-from reconhecimento_facial.armazenamento import load_profile, save_profile, delete_profile
+from reconhecimento_facial.armazenamento import (
+    LEGACY_PROFILE_ID,
+    delete_profile,
+    get_active_profile_id,
+    list_profiles,
+    load_profile,
+    profile_id_for_name,
+    save_profile,
+    set_active_profile,
+)
 from reconhecimento_facial.musica import MusicController, ROTULOS
 
 
@@ -41,14 +50,31 @@ class MainWindow(QMainWindow):
         self.target_present = False
         self.music_was_playing = False
         self.music = MusicController()
-        self.metadata, self.embeddings = load_profile()
+        profiles = list_profiles()
+        self.active_profile_id = get_active_profile_id()
+        if self.active_profile_id is None and len(profiles) == 1:
+            self.active_profile_id = profiles[0]["id"]
+            set_active_profile(self.active_profile_id)
+        if self.active_profile_id is None:
+            self.metadata, self.embeddings = None, None
+        else:
+            self.metadata, self.embeddings = load_profile(self.active_profile_id)
+        self.pending_profile_id = None
         self.enrolling = False
+        self.enrollment_generation = 0
+        self.enrollment_future_generation = None
+        self.recognition_before_enrollment = False
         self.enroll_pose_index = 0
         self.frames_per_pose = cfg.DEFAULT_FRAMES_PER_POSE
         self.photos_by_pose = {}
         self.embeddings_by_pose = {}
         self.last_capture = 0.0
         self.capture_gap = 0.45
+        self.identity_overlay = None
+        self.pending_identity_scan = None
+        self.pending_track_emotion = None
+        self.track_end_time = None
+        self.track_end_pending = False
         self.recognition_enabled = self.embeddings is not None
         self.build_ui()
         if self.recognition_enabled:
@@ -94,23 +120,19 @@ class MainWindow(QMainWindow):
         settings_tab = QWidget(); form = QFormLayout(settings_tab)
         self.name_input = QLineEdit(self.metadata.get("nome", "") if self.metadata else "")
         self.frames_spin = QSpinBox(); self.frames_spin.setRange(5, 50); self.frames_spin.setValue(cfg.DEFAULT_FRAMES_PER_POSE)
-        self.threshold_spin = QDoubleSpinBox(); self.threshold_spin.setRange(0.30, 0.95); self.threshold_spin.setSingleStep(0.01); self.threshold_spin.setValue(cfg.DEFAULT_MATCH_THRESHOLD)
-        self.identity_interval = QDoubleSpinBox(); self.identity_interval.setRange(0.2, 5.0); self.identity_interval.setSingleStep(0.1); self.identity_interval.setValue(cfg.DEFAULT_RECOGNITION_INTERVAL)
-        self.emotion_interval = QDoubleSpinBox(); self.emotion_interval.setRange(0.2, 5.0); self.emotion_interval.setSingleStep(0.1); self.emotion_interval.setValue(cfg.DEFAULT_EMOTION_INTERVAL_IDLE)
-        self.emotion_fps = QDoubleSpinBox(); self.emotion_fps.setRange(1, 10); self.emotion_fps.setSingleStep(0.5); self.emotion_fps.setValue(cfg.DEFAULT_EMOTION_FPS_MUSIC)
+        self.threshold_spin = QDoubleSpinBox(); self.threshold_spin.setRange(0.30, 0.68); self.threshold_spin.setSingleStep(0.01); self.threshold_spin.setValue(cfg.DEFAULT_MATCH_THRESHOLD)
+        self.identity_interval = QDoubleSpinBox(); self.identity_interval.setRange(1.0, 1.0); self.identity_interval.setValue(1.0)
         self.auto_recognition = QCheckBox("Reconhecer automaticamente ao iniciar"); self.auto_recognition.setChecked(self.recognition_enabled)
         form.addRow("Nome/identificador local:", self.name_input)
         form.addRow("Fotografias por ângulo:", self.frames_spin)
         form.addRow("Distância máxima (cosseno):", self.threshold_spin)
-        form.addRow("Intervalo de reconhecimento (s):", self.identity_interval)
-        form.addRow("Intervalo emocional sem música (s):", self.emotion_interval)
-        form.addRow("Análises emocionais durante música (por segundo):", self.emotion_fps)
+        form.addRow("Verificação de identidade e emoção (s):", self.identity_interval)
         form.addRow(self.auto_recognition)
         self.profile_label = QLabel(self.profile_description())
         form.addRow("Cadastro atual:", self.profile_label)
-        self.delete_button = QPushButton("Apagar cadastro facial e fotografias")
-        self.delete_button.clicked.connect(self.delete_enrollment)
-        form.addRow(self.delete_button)
+        self.manage_profiles_button = QPushButton("Gerenciar perfis")
+        self.manage_profiles_button.clicked.connect(self.manage_profiles)
+        form.addRow(self.manage_profiles_button)
         self.tabs.addTab(settings_tab, "Configurações")
 
         self.enroll_tab = QWidget(); enroll_layout = QVBoxLayout(self.enroll_tab)
@@ -124,7 +146,8 @@ class MainWindow(QMainWindow):
     def profile_description(self):
         if not self.metadata:
             return "Nenhuma pessoa cadastrada."
-        return f"{self.metadata.get('nome')} — {self.metadata.get('total_fotografias', 0)} fotografias."
+        folder = "pessoa_cadastrada" if self.active_profile_id == LEGACY_PROFILE_ID else self.active_profile_id
+        return f"{self.metadata.get('nome')} | Pasta: {folder} | {self.metadata.get('total_fotografias', 0)} fotografias."
 
     def open_camera(self):
         self.cap = cv2.VideoCapture(cfg.CAMERA_INDEX)
@@ -151,12 +174,38 @@ class MainWindow(QMainWindow):
     def start_enrollment(self):
         if self.cap is None or not self.cap.isOpened():
             QMessageBox.warning(self, "Câmera indisponível", "Não foi possível acessar a câmera."); return
+        name, accepted = QInputDialog.getText(
+            self,
+            "Nome do perfil",
+            "Digite o nome da pessoa para identificar a pasta do perfil:",
+            QLineEdit.Normal,
+            self.name_input.text().strip(),
+        )
+        if not accepted:
+            return
+        name = name.strip()
+        self.name_input.setText(name)
+        try:
+            profile_id = profile_id_for_name(name)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Nome necessário", str(exc)); return
+        existing = next((profile for profile in list_profiles() if profile["id"] == profile_id), None)
+        if existing and QMessageBox.question(
+            self,
+            "Substituir perfil",
+            f"Já existe o perfil '{existing['folder']}'. Deseja substituir as fotografias e os dados faciais deste perfil?",
+            QMessageBox.Yes | QMessageBox.No,
+        ) != QMessageBox.Yes:
+            return
         answer = QMessageBox.question(self, "Cadastro biométrico", "O cadastro armazenará fotografias e representações biométricas localmente. Confirme que a pessoa autorizou o cadastro. Deseja continuar?", QMessageBox.Yes | QMessageBox.No)
         if answer != QMessageBox.Yes: return
         try:
             self.ensure_engine()
         except Exception as exc:
             QMessageBox.critical(self, "Erro ao carregar modelos", str(exc)); return
+        self.recognition_before_enrollment = self.recognition_enabled
+        self.pending_profile_id = profile_id
+        self.enrollment_generation += 1
         self.enrolling = True
         self.recognition_enabled = False
         self.enroll_pose_index = 0
@@ -172,18 +221,38 @@ class MainWindow(QMainWindow):
         pose = cfg.POSES[self.enroll_pose_index]
         count = len(self.photos_by_pose[pose])
         self.enroll_instruction.setText(
-            f"Cadastro de uma única pessoa. Etapa {self.enroll_pose_index+1}/5: {POSE_INSTRUCTIONS[pose]}. "
+            f"Cadastro de uma única pessoa. Etapa {self.enroll_pose_index+1}/4: {POSE_INSTRUCTIONS[pose]}. "
             f"Capturas aprovadas: {count}/{self.frames_per_pose}. Mantenha boa iluminação e evite movimentos bruscos."
         )
 
     def cancel_enrollment(self):
+        self.abort_enrollment("Cadastro cancelado. Nenhum perfil novo foi salvo.")
+
+    def abort_enrollment(self, message):
         self.enrolling = False
-        self.enroll_instruction.setText("Cadastro cancelado. Nenhum perfil novo foi salvo.")
+        self.pending_profile_id = None
+        self.enrollment_generation += 1
+        self.recognition_enabled = self.embeddings is not None and self.recognition_before_enrollment
+        self.start_button.setText("Pausar reconhecimento" if self.recognition_enabled else "Iniciar reconhecimento")
+        self.enroll_instruction.setText(message)
 
     def complete_enrollment(self):
         try:
-            metadata = save_profile(self.name_input.text(), self.photos_by_pose, self.embeddings_by_pose)
-            self.metadata, self.embeddings = load_profile()
+            metadata = save_profile(
+                self.name_input.text(),
+                self.photos_by_pose,
+                self.embeddings_by_pose,
+                profile_id=self.pending_profile_id,
+            )
+            set_active_profile(self.pending_profile_id)
+            self.active_profile_id = self.pending_profile_id
+            self.metadata, self.embeddings = load_profile(self.active_profile_id)
+            self.target_present = False
+            self.last_box = None
+            self.target_crop = None
+            self.identity_overlay = None
+            self.pending_identity_scan = None
+            self.last_identity_check = 0.0
             self.profile_label.setText(self.profile_description())
             self.recognition_enabled = True
             self.auto_recognition.setChecked(True)
@@ -192,14 +261,117 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Cadastro concluído", "A pessoa foi cadastrada. O reconhecimento individual está habilitado.")
         except Exception as exc:
             QMessageBox.critical(self, "Falha ao salvar cadastro", str(exc))
-        self.enrolling = False
-
-    def delete_enrollment(self):
-        if QMessageBox.question(self, "Excluir cadastro", "Isso apagará as fotografias e embeddings faciais locais. Continuar?", QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
+            self.abort_enrollment(
+                f"Falha ao salvar cadastro: {exc}. O perfil anterior foi preservado."
+            )
             return
-        delete_profile(); self.metadata = None; self.embeddings = None; self.recognition_enabled = False
-        self.profile_label.setText(self.profile_description()); self.start_button.setText("Iniciar reconhecimento")
-        self.last_box = None; self.target_present = False
+        self.enrolling = False
+        self.pending_profile_id = None
+
+    def apply_active_profile(self, profile_id):
+        metadata, embeddings = load_profile(profile_id) if profile_id is not None else (None, None)
+        set_active_profile(profile_id)
+        self.active_profile_id = profile_id
+        self.metadata, self.embeddings = metadata, embeddings
+        self.recognition_enabled = embeddings is not None
+        self.auto_recognition.setChecked(self.recognition_enabled)
+        self.start_button.setText("Pausar reconhecimento" if self.recognition_enabled else "Iniciar reconhecimento")
+        self.name_input.setText(metadata.get("nome", "") if metadata else "")
+        self.profile_label.setText(self.profile_description())
+        self.target_present = False
+        self.last_box = None
+        self.target_crop = None
+        self.identity_overlay = None
+        self.pending_identity_scan = None
+        self.pending_track_emotion = None
+        self.last_identity_check = 0.0
+        self.last_emotion = "Aguardando"
+        self.last_confidence = 0.0
+        self.music.stop()
+        self.music.samples.clear()
+
+    def manage_profiles(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Gerenciar perfis de rosto")
+        dialog.resize(700, 420)
+        layout = QVBoxLayout(dialog)
+        scroll = QScrollArea(dialog)
+        scroll.setWidgetResizable(True)
+        rows_container = QWidget(scroll)
+        rows_layout = QVBoxLayout(rows_container)
+        scroll.setWidget(rows_container)
+        layout.addWidget(scroll)
+        close_button = QPushButton("Fechar")
+        close_button.clicked.connect(dialog.accept)
+        layout.addWidget(close_button, alignment=Qt.AlignRight)
+
+        def refresh_rows():
+            while rows_layout.count():
+                item = rows_layout.takeAt(0)
+                widget = item.widget()
+                if widget is not None:
+                    widget.deleteLater()
+            profiles = list_profiles()
+            if not profiles:
+                rows_layout.addWidget(QLabel("Nenhum perfil cadastrado."))
+                return
+            for profile in profiles:
+                row = QWidget(dialog)
+                row_layout = QHBoxLayout(row)
+                location = (
+                    f"dados_faciais/{profile['folder']}"
+                    if profile["id"] == LEGACY_PROFILE_ID
+                    else f"dados_faciais/perfis/{profile['folder']}"
+                )
+                label = QLabel(
+                    f"{profile['folder']}  |  {profile['nome']}  |  "
+                    f"{profile['total_fotografias']} fotos\n{location}"
+                )
+                label.setWordWrap(True)
+                row_layout.addWidget(label, 1)
+                use_button = QPushButton("Em uso" if profile["id"] == self.active_profile_id else "Usar")
+                use_button.setEnabled(profile["id"] != self.active_profile_id)
+                use_button.clicked.connect(
+                    lambda checked=False, selected_id=profile["id"]: activate(selected_id)
+                )
+                row_layout.addWidget(use_button)
+                remove_button = QPushButton("Remover")
+                remove_button.clicked.connect(
+                    lambda checked=False, selected=profile: remove(selected)
+                )
+                row_layout.addWidget(remove_button)
+                rows_layout.addWidget(row)
+
+        def activate(profile_id):
+            try:
+                self.apply_active_profile(profile_id)
+            except Exception as exc:
+                QMessageBox.critical(dialog, "Não foi possível usar o perfil", str(exc))
+                return
+            refresh_rows()
+
+        def remove(profile):
+            if QMessageBox.question(
+                dialog,
+                "Remover perfil",
+                f"Remover o perfil '{profile['folder']}' e todas as fotografias e dados faciais associados?",
+                QMessageBox.Yes | QMessageBox.No,
+            ) != QMessageBox.Yes:
+                return
+            was_active = profile["id"] == self.active_profile_id
+            try:
+                delete_profile(profile["id"])
+                if was_active:
+                    remaining = list_profiles()
+                    next_profile = remaining[0]["id"] if remaining else None
+                    self.apply_active_profile(next_profile)
+            except Exception as exc:
+                QMessageBox.critical(dialog, "Não foi possível remover o perfil", str(exc))
+                return
+            refresh_rows()
+
+        refresh_rows()
+        dialog.exec()
 
     def stop_music(self):
         self.music.stop(); self.music.samples.clear()
@@ -208,9 +380,16 @@ class MainWindow(QMainWindow):
     def process_future(self):
         if self.future is None or not self.future.done(): return
         kind = self.future_kind
+        current_enrollment = (
+            kind == "enroll"
+            and self.enrolling
+            and self.enrollment_future_generation == self.enrollment_generation
+        )
         try:
             result = self.future.result()
             if kind == "enroll":
+                if not current_enrollment:
+                    return
                 pose, crop, vector = result
                 self.photos_by_pose[pose].append(crop)
                 self.embeddings_by_pose[pose].append(vector)
@@ -220,29 +399,64 @@ class MainWindow(QMainWindow):
                     if self.enroll_pose_index >= len(cfg.POSES): self.complete_enrollment()
                 self.update_enroll_instruction()
             elif kind == "identity":
-                found, distance, box, matched_crop = result
-                self.target_present = found
-                self.last_box = box if found else None
-                self.target_crop = matched_crop if found else None
-                if not found:
+                if self.enrolling or result[5] != self.active_profile_id:
+                    return
+                scan_time = result[4]
+                track_was_playing = result[6]
+                if track_was_playing and result[2]:
+                    self.music.samples.append(result[2])
+                if self.pending_track_emotion is not None and scan_time < self.track_end_time:
+                    self.target_present = False
+                    self.last_box = None
+                    self.target_crop = None
+                    self.last_identity_check = self.track_end_time - self.identity_interval.value()
+                elif result[0] is None:
+                    self.target_present = False
+                    self.last_box = None
+                    self.target_crop = None
+                    if self.pending_track_emotion is not None:
+                        self.pending_track_emotion = None
+                        self.status.setText("Pessoa cadastrada ausente; nenhuma próxima música será tocada.")
+                else:
+                    box, matched_crop, emotions, scanned_frame = result[:4]
+                    self.target_present = True
+                    self.last_box = box
+                    self.target_crop = matched_crop
+                    if self.pending_track_emotion is not None:
+                        next_emotion = self.pending_track_emotion
+                        self.pending_track_emotion = None
+                        try:
+                            track = self.music.play_for_emotion(next_emotion)
+                            if track:
+                                self.status.setText(f"Pessoa cadastrada confirmada | Próxima: {track.name}")
+                        except RuntimeError as exc:
+                            self.status.setText(str(exc))
+                    elif emotions:
+                        if not track_was_playing and not self.track_end_pending and not self.music_was_playing:
+                            key = max(emotions, key=emotions.get)
+                            self.last_emotion = ROTULOS.get(key, key)
+                            self.last_confidence = float(emotions[key])
+                            track = self.music.play_for_emotion(key)
+                            if track:
+                                self.status.setText(f"Emoção inicial: {self.last_emotion} | Tocando: {track.name}")
+                    self.identity_overlay = (scanned_frame, box)
+                    if emotions:
+                        key = max(emotions, key=emotions.get)
+                        self.last_emotion = ROTULOS.get(key, key)
+                        self.last_confidence = float(emotions[key])
+                if not self.target_present:
                     self.last_emotion = "Pessoa cadastrada não encontrada"
                     self.last_confidence = 0
-                    # Não deixar emoções de terceiros entrarem na média.
-            elif kind == "emotion":
-                if result:
-                    if self.music.is_playing():
-                        self.music.samples.append(result)
-                    key = max(result, key=result.get)
-                    self.last_emotion = ROTULOS.get(key, key)
-                    self.last_confidence = float(result[key])
-                    if not self.music.is_playing():
-                        track = self.music.play_for_emotion(key)
-                        if track:
-                            self.status.setText(f"Emoção inicial: {self.last_emotion} | Tocando: {track.name}")
         except Exception as exc:
-            self.status.setText(f"Falha no processamento: {exc}")
+            if kind == "enroll" and current_enrollment:
+                self.abort_enrollment(
+                    f"Falha ao gerar amostra facial: {exc}. "
+                    "Cadastro interrompido; o perfil anterior foi preservado."
+                )
+            else:
+                self.status.setText(f"Falha no processamento: {exc}")
         finally:
-            self.future = None; self.future_kind = None
+            self.future = None; self.future_kind = None; self.enrollment_future_generation = None
 
     def update_frame(self):
         if self.cap is None or not self.cap.isOpened(): return
@@ -251,6 +465,7 @@ class MainWindow(QMainWindow):
         frame = cv2.flip(frame, 1)
         now = time.monotonic()
         self.process_future()
+        detections = None
         try:
             if self.enrolling:
                 self.ensure_engine()
@@ -264,6 +479,7 @@ class MainWindow(QMainWindow):
                         self.last_capture = now
                         self.future = self.executor.submit(self.make_enrollment_sample, pose, crop.copy())
                         self.future_kind = "enroll"
+                        self.enrollment_future_generation = self.enrollment_generation
                     x, y, w, h = detection["box"]
                     cv2.rectangle(frame, (x,y), (x+w,y+h), (0,200,255), 2)
                     cv2.putText(frame, f"yaw {yaw:.0f} pitch {pitch:.0f}", (x,y-10), cv2.FONT_HERSHEY_SIMPLEX, .6, (0,200,255), 2)
@@ -272,59 +488,55 @@ class MainWindow(QMainWindow):
             elif self.recognition_enabled and self.embeddings is not None:
                 self.ensure_engine()
                 detections = self.engine.detect(frame)
-                if self.future is None and now - self.last_identity_check >= self.identity_interval.value():
+                if self.track_end_pending and self.future is None:
+                    self.finalize_track(now, detections, frame.copy())
+                elif self.future is None and now - self.last_identity_check >= self.identity_interval.value():
                     self.last_identity_check = now
                     if detections:
-                        # Reconhece cada rosto, mas só envia o recorte correspondente ao perfil para emoções.
-                        crops = [d["crop"] for d in detections]
-                        boxes = [d["box"] for d in detections]
-                        self.future = self.executor.submit(self.identify_any, crops, boxes)
-                        self.future_kind = "identity"
+                        self.submit_identity_scan(
+                            detections,
+                            frame.copy(),
+                            now,
+                            self.threshold_spin.value(),
+                            self.pending_track_emotion is None,
+                        )
                     else:
-                        self.target_present = False; self.last_box = None
-                if self.target_present and self.last_box:
-                    tracked = self.closest_detection(detections, self.last_box)
-                    if tracked is None:
-                        self.target_present = False; self.last_box = None; self.target_crop = None
-                    else:
-                        self.last_box = tracked["box"]
-                        self.target_crop = tracked["crop"]
-                if self.target_present and self.last_box:
-                    x,y,w,h = self.last_box
-                    cv2.rectangle(frame, (x,y), (x+w,y+h), (0,200,0), 3)
-                    cv2.putText(frame, "PESSOA CADASTRADA", (x,y-12), cv2.FONT_HERSHEY_SIMPLEX, .65, (0,200,0), 2)
-                    interval = 1.0 / self.emotion_fps.value() if self.music.is_playing() else self.emotion_interval.value()
-                    if now - self.last_emotion_check >= interval and self.future is None:
-                        # O crop é localizado pela identidade no frame atual, nunca pelo primeiro rosto.
-                        selected = self.target_crop
-                        if selected is not None:
-                            self.last_emotion_check = now
-                            self.future = self.executor.submit(self.engine.analyze_emotion, selected.copy())
-                            self.future_kind = "emotion"
-                else:
+                        self.target_present = False
+                        self.last_box = None
+                        self.target_crop = None
+                        if self.pending_track_emotion is not None:
+                            self.pending_track_emotion = None
+                            self.status.setText("Pessoa cadastrada ausente; nenhuma próxima música será tocada.")
+                if not self.target_present:
                     cv2.putText(frame, "Aguardando pessoa cadastrada", (20,50), cv2.FONT_HERSHEY_SIMPLEX, .8, (0,180,255), 2)
             elif not self.enrolling:
                 cv2.putText(frame, "Reconhecimento pausado", (20,50), cv2.FONT_HERSHEY_SIMPLEX, .8, (220,220,220), 2)
         except Exception as exc:
             self.status.setText(f"Erro: {exc}")
+            if self.enrolling:
+                self.abort_enrollment(
+                    f"Falha durante a captura facial: {exc}. "
+                    "Cadastro interrompido; o perfil anterior foi preservado."
+                )
         # Ao terminar uma faixa, calcula a média das emoções observadas durante
         # a reprodução e escolhe a próxima faixa pela emoção predominante.
         playing_now = self.music.is_playing()
         if self.music_was_playing and not playing_now:
-            averages = self.music.average(self.music.samples)
-            self.music.samples.clear()
-            if averages:
-                dominant = max(averages, key=averages.get)
-                self.last_emotion = ROTULOS.get(dominant, dominant)
-                self.last_confidence = float(averages[dominant])
-                try:
-                    next_track = self.music.play_for_emotion(dominant)
-                    if next_track:
-                        self.status.setText(f"Média da faixa: {self.last_emotion} | Próxima: {next_track.name}")
-                except RuntimeError as exc:
-                    self.status.setText(str(exc))
+            self.track_end_pending = True
+            self.track_end_time = now
+            self.pending_track_emotion = None
+            self.target_present = False
+            self.last_box = None
+            self.target_crop = None
+            self.identity_overlay = None
         self.music_was_playing = self.music.is_playing()
 
+        if self.identity_overlay is not None:
+            frame, box = self.identity_overlay
+            x, y, w, h = box
+            cv2.rectangle(frame, (x, y), (x+w, y+h), (0,200,0), 3)
+            cv2.putText(frame, "PESSOA CADASTRADA", (x,y-12), cv2.FONT_HERSHEY_SIMPLEX, .65, (0,200,0), 2)
+            self.identity_overlay = None
         cv2.putText(frame, f"Emocao: {self.last_emotion} ({self.last_confidence:.0f}%)", (20, frame.shape[0]-25), cv2.FONT_HERSHEY_SIMPLEX, .7, (255,255,255), 2)
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         h, w, ch = rgb.shape
@@ -337,16 +549,71 @@ class MainWindow(QMainWindow):
         vector = self.engine.embedding(crop)
         return pose, crop, vector
 
-    def identify_any(self, crops, boxes):
-        threshold = self.threshold_spin.value()
-        best = (False, 1.0, None, None)
+    def submit_identity_scan(self, detections, frame, scanned_at, threshold, analyze_emotion):
+        crops = [item["crop"] for item in detections]
+        boxes = [item["box"] for item in detections]
+        profile_embeddings = self.embeddings.copy()
+        profile_id = self.active_profile_id
+        track_was_playing = self.music.is_playing()
+        self.last_identity_check = scanned_at
+        self.future = self.executor.submit(
+            self.identify_any,
+            crops,
+            boxes,
+            frame,
+            scanned_at,
+            threshold,
+            analyze_emotion,
+            profile_embeddings,
+            profile_id,
+            track_was_playing,
+        )
+        self.future_kind = "identity"
+
+    def identify_any(self, crops, boxes, frame, scanned_at, threshold, analyze_emotion, embeddings, profile_id, track_was_playing):
+        best = None
+        best_distance = float("inf")
         for crop, box in zip(crops, boxes):
             try:
-                found, distance = self.engine.identify(crop, self.embeddings, threshold)
+                found, distance = self.engine.identify(crop, embeddings, threshold)
             except Exception:
                 continue
-            if distance < best[1]: best = (found, distance, box, crop)
-        return best
+            if found and distance < best_distance:
+                best_distance = distance
+                best = (box, crop, None, frame, scanned_at, profile_id, track_was_playing)
+        if best is not None and analyze_emotion:
+            try:
+                emotions = self.engine.analyze_emotion(best[1].copy())
+            except Exception:
+                emotions = None
+            best = (best[0], best[1], emotions, best[3], best[4], best[5], best[6])
+        return best if best is not None else (None, None, None, frame, scanned_at, profile_id, track_was_playing)
+
+    def finalize_track(self, now, detections, frame):
+        averages = self.music.average(self.music.samples)
+        self.music.samples.clear()
+        self.track_end_pending = False
+        self.pending_track_emotion = None
+        self.last_identity_check = now
+        if not averages or not self.recognition_enabled or self.embeddings is None:
+            self.status.setText("Não houve amostras emocionais válidas; nenhuma próxima música será tocada.")
+            return
+        dominant = max(averages, key=averages.get)
+        self.pending_track_emotion = dominant
+        self.track_end_time = now
+        self.last_emotion = ROTULOS.get(dominant, dominant)
+        self.last_confidence = float(averages[dominant])
+        if not detections:
+            self.pending_track_emotion = None
+            self.status.setText("Pessoa cadastrada ausente; nenhuma próxima música será tocada.")
+            return
+        self.submit_identity_scan(
+            detections,
+            frame,
+            now,
+            self.threshold_spin.value(),
+            False,
+        )
 
     @staticmethod
     def closest_detection(detections, previous_box):

@@ -10,7 +10,6 @@ POSE_INSTRUCTIONS = {
     "esquerda": "Vire a cabeça para a sua esquerda",
     "direita": "Vire a cabeça para a sua direita",
     "cima": "Incline a cabeça para cima",
-    "baixo": "Incline a cabeça para baixo",
 }
 
 
@@ -24,8 +23,6 @@ def pose_matches(pose_name, yaw, pitch):
         return yaw >= 15
     if pose_name == "cima":
         return pitch <= -12
-    if pose_name == "baixo":
-        return pitch >= 12
     return False
 
 

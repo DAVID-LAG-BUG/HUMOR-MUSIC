@@ -73,7 +73,7 @@ class FaceEngine:
         distortion = np.zeros((4, 1), dtype=np.float64)
         ok, rotation, _ = cv2.solvePnP(
             MODEL_POINTS, landmarks, camera, distortion,
-            flags=cv2.SOLVEPNP_ITERATIVE
+            flags=cv2.SOLVEPNP_EPNP
         )
         if not ok:
             return 0.0, 0.0, 0.0
