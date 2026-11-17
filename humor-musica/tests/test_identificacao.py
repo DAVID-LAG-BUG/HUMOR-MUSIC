@@ -9,20 +9,28 @@ from reconhecimento_facial.cadastro import POSE_INSTRUCTIONS, pose_matches
 
 
 class FakeFaceEngine:
+    """Fornece respostas controladas para testar a identificação sem modelos reais."""
+
     def __init__(self):
+        """Inicializa o registro de recortes enviados para análise emocional."""
         self.emotion_crops = []
 
     def identify(self, crop, embeddings, threshold):
+        """Simula uma correspondência com base no valor do primeiro pixel do recorte."""
         matched = bool(crop[0, 0, 0])
         return matched, 0.2 if matched else 0.8
 
     def analyze_emotion(self, crop):
+        """Registra o recorte analisado e retorna uma emoção simulada."""
         self.emotion_crops.append(crop.copy())
         return {"happy": 90.0}
 
 
 class IdentifyAnyTests(unittest.TestCase):
+    """Verifica que apenas o rosto reconhecido recebe análise emocional."""
+
     def setUp(self):
+        """Prepara mecanismo facial simulado, embeddings e quadro de teste."""
         self.engine = FakeFaceEngine()
         self.window = SimpleNamespace(
             engine=self.engine,
@@ -32,6 +40,7 @@ class IdentifyAnyTests(unittest.TestCase):
         self.frame = np.zeros((8, 8, 3), dtype=np.uint8)
 
     def test_only_matched_face_is_returned_and_analyzed(self):
+        """Confirma que o rosto correspondente é retornado e analisado uma vez."""
         unknown_crop = np.zeros((2, 2, 3), dtype=np.uint8)
         enrolled_crop = np.ones((2, 2, 3), dtype=np.uint8)
         result = MainWindow.identify_any(
@@ -55,6 +64,7 @@ class IdentifyAnyTests(unittest.TestCase):
         self.assertTrue(result[6])
 
     def test_unmatched_faces_have_no_box_or_emotion_analysis(self):
+        """Confirma que rostos desconhecidos não recebem caixa nem análise emocional."""
         result = MainWindow.identify_any(
             self.window,
             [np.zeros((2, 2, 3), dtype=np.uint8)],
@@ -76,6 +86,7 @@ class IdentifyAnyTests(unittest.TestCase):
         self.assertEqual(self.engine.emotion_crops, [])
 
     def test_end_of_track_scan_skips_emotion_analysis(self):
+        """Confirma que a verificação de identidade no fim da faixa não analisa emoções."""
         enrolled_crop = np.ones((2, 2, 3), dtype=np.uint8)
         result = MainWindow.identify_any(
             self.window,
@@ -96,6 +107,7 @@ class IdentifyAnyTests(unittest.TestCase):
         self.assertFalse(result[6])
 
     def test_enrollment_has_no_downward_pose(self):
+        """Confirma que as poses do cadastro incluem cima, mas não baixo."""
         self.assertEqual(cfg.POSES, ("frontal", "esquerda", "direita", "cima"))
         self.assertNotIn("baixo", POSE_INSTRUCTIONS)
         self.assertFalse(pose_matches("baixo", 0, 20))

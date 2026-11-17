@@ -32,7 +32,10 @@ from reconhecimento_facial.musica import MusicController, ROTULOS
 
 
 class MainWindow(QMainWindow):
+    """Janela principal para cadastro facial, reconhecimento e reprodução musical."""
+
     def __init__(self):
+        """Inicializa o estado da aplicação, carrega o perfil ativo e abre a câmera."""
         super().__init__()
         self.setWindowTitle("Humor-Musica | Reconhecimento individual")
         self.resize(1180, 780)
@@ -85,6 +88,7 @@ class MainWindow(QMainWindow):
         self.open_camera()
 
     def build_ui(self):
+        """Cria as abas de câmera, configurações e cadastro facial."""
         self.setStyleSheet("""
             QMainWindow, QWidget { background: #202329; color: #eceff4; font-size: 14px; }
             QTabWidget::pane { border: 1px solid #454b55; }
@@ -144,12 +148,14 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.enroll_tab, "Cadastro facial")
 
     def profile_description(self):
+        """Retorna um resumo legível do perfil atualmente carregado."""
         if not self.metadata:
             return "Nenhuma pessoa cadastrada."
         folder = "pessoa_cadastrada" if self.active_profile_id == LEGACY_PROFILE_ID else self.active_profile_id
         return f"{self.metadata.get('nome')} | Pasta: {folder} | {self.metadata.get('total_fotografias', 0)} fotografias."
 
     def open_camera(self):
+        """Abre a câmera configurada e informa na interface se ela estiver indisponível."""
         self.cap = cv2.VideoCapture(cfg.CAMERA_INDEX)
         self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, cfg.CAMERA_WIDTH)
         self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, cfg.CAMERA_HEIGHT)
@@ -157,12 +163,14 @@ class MainWindow(QMainWindow):
             self.status.setText("Não foi possível abrir a câmera. Verifique CAMERA_INDEX e permissões.")
 
     def ensure_engine(self):
+        """Cria o mecanismo facial sob demanda e atualiza o status durante o carregamento."""
         if self.engine is None:
             self.status.setText("Carregando detector facial e modelo ArcFace; a primeira execução pode baixar arquivos...")
             QApplication.processEvents()
             self.engine = FaceEngine()
 
     def toggle_recognition(self):
+        """Alterna o reconhecimento, exigindo um perfil cadastrado para ativá-lo."""
         if self.embeddings is None:
             QMessageBox.warning(self, "Cadastro necessário", "Cadastre uma pessoa antes de iniciar o reconhecimento.")
             return
@@ -172,6 +180,7 @@ class MainWindow(QMainWindow):
             self.target_present = False; self.last_box = None
 
     def start_enrollment(self):
+        """Valida consentimento e câmera, prepara as capturas e inicia um cadastro."""
         if self.cap is None or not self.cap.isOpened():
             QMessageBox.warning(self, "Câmera indisponível", "Não foi possível acessar a câmera."); return
         name, accepted = QInputDialog.getText(
@@ -217,6 +226,7 @@ class MainWindow(QMainWindow):
         self.update_enroll_instruction()
 
     def update_enroll_instruction(self):
+        """Atualiza a instrução de pose e a contagem de capturas da etapa atual."""
         if not self.enrolling: return
         pose = cfg.POSES[self.enroll_pose_index]
         count = len(self.photos_by_pose[pose])
@@ -226,9 +236,11 @@ class MainWindow(QMainWindow):
         )
 
     def cancel_enrollment(self):
+        """Cancela o cadastro em andamento sem gravar o perfil parcial."""
         self.abort_enrollment("Cadastro cancelado. Nenhum perfil novo foi salvo.")
 
     def abort_enrollment(self, message):
+        """Interrompe o cadastro, invalida tarefas pendentes e restaura o estado anterior."""
         self.enrolling = False
         self.pending_profile_id = None
         self.enrollment_generation += 1
@@ -237,6 +249,7 @@ class MainWindow(QMainWindow):
         self.enroll_instruction.setText(message)
 
     def complete_enrollment(self):
+        """Persiste fotos e embeddings, seleciona o novo perfil e habilita o reconhecimento."""
         try:
             metadata = save_profile(
                 self.name_input.text(),
@@ -269,6 +282,7 @@ class MainWindow(QMainWindow):
         self.pending_profile_id = None
 
     def apply_active_profile(self, profile_id):
+        """Carrega o perfil escolhido e limpa o estado associado à identidade anterior."""
         metadata, embeddings = load_profile(profile_id) if profile_id is not None else (None, None)
         set_active_profile(profile_id)
         self.active_profile_id = profile_id
@@ -291,6 +305,7 @@ class MainWindow(QMainWindow):
         self.music.samples.clear()
 
     def manage_profiles(self):
+        """Abre a janela para ativar ou remover perfis faciais salvos."""
         dialog = QDialog(self)
         dialog.setWindowTitle("Gerenciar perfis de rosto")
         dialog.resize(700, 420)
@@ -306,6 +321,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(close_button, alignment=Qt.AlignRight)
 
         def refresh_rows():
+            """Reconstrói a lista de perfis e seus comandos de gerenciamento."""
             while rows_layout.count():
                 item = rows_layout.takeAt(0)
                 widget = item.widget()
@@ -343,6 +359,7 @@ class MainWindow(QMainWindow):
                 rows_layout.addWidget(row)
 
         def activate(profile_id):
+            """Ativa um perfil selecionado e atualiza as linhas da janela."""
             try:
                 self.apply_active_profile(profile_id)
             except Exception as exc:
@@ -351,6 +368,7 @@ class MainWindow(QMainWindow):
             refresh_rows()
 
         def remove(profile):
+            """Solicita confirmação, remove um perfil e seleciona outro se necessário."""
             if QMessageBox.question(
                 dialog,
                 "Remover perfil",
@@ -374,10 +392,12 @@ class MainWindow(QMainWindow):
         dialog.exec()
 
     def stop_music(self):
+        """Interrompe a faixa atual, descarta amostras e atualiza o status."""
         self.music.stop(); self.music.samples.clear()
         self.status.setText("Reprodução interrompida pelo usuário.")
 
     def process_future(self):
+        """Consome o resultado de uma tarefa assíncrona de cadastro ou identificação."""
         if self.future is None or not self.future.done(): return
         kind = self.future_kind
         current_enrollment = (
@@ -459,6 +479,7 @@ class MainWindow(QMainWindow):
             self.future = None; self.future_kind = None; self.enrollment_future_generation = None
 
     def update_frame(self):
+        """Lê e renderiza um quadro, conduzindo cadastro, identificação e ciclo musical."""
         if self.cap is None or not self.cap.isOpened(): return
         ok, frame = self.cap.read()
         if not ok: return
@@ -546,10 +567,12 @@ class MainWindow(QMainWindow):
             self.status.setText(f"Identidade: {'confirmada' if self.target_present else 'não localizada'} | Emoção: {self.last_emotion} | Música: {'tocando' if self.music.is_playing() else 'aguardando'}")
 
     def make_enrollment_sample(self, pose, crop):
+        """Gera o embedding de uma captura facial e o associa à pose solicitada."""
         vector = self.engine.embedding(crop)
         return pose, crop, vector
 
     def submit_identity_scan(self, detections, frame, scanned_at, threshold, analyze_emotion):
+        """Agenda a identificação dos rostos detectados fora da thread da interface."""
         crops = [item["crop"] for item in detections]
         boxes = [item["box"] for item in detections]
         profile_embeddings = self.embeddings.copy()
@@ -571,6 +594,7 @@ class MainWindow(QMainWindow):
         self.future_kind = "identity"
 
     def identify_any(self, crops, boxes, frame, scanned_at, threshold, analyze_emotion, embeddings, profile_id, track_was_playing):
+        """Localiza o rosto cadastrado e analisa sua emoção somente após a correspondência."""
         best = None
         best_distance = float("inf")
         for crop, box in zip(crops, boxes):
@@ -590,6 +614,7 @@ class MainWindow(QMainWindow):
         return best if best is not None else (None, None, None, frame, scanned_at, profile_id, track_was_playing)
 
     def finalize_track(self, now, detections, frame):
+        """Calcula a emoção média da faixa e pede confirmação antes da próxima música."""
         averages = self.music.average(self.music.samples)
         self.music.samples.clear()
         self.track_end_pending = False
@@ -617,6 +642,7 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def closest_detection(detections, previous_box):
+        """Retorna a detecção espacialmente mais próxima da caixa facial anterior."""
         if not detections:
             return None
         px, py, pw, ph = previous_box
@@ -624,6 +650,7 @@ class MainWindow(QMainWindow):
         # Associação simples por proximidade do centro e tamanho; a identidade
         # completa continua sendo revalidada no intervalo configurado.
         def score(item):
+            """Pontua a proximidade entre uma detecção e a caixa facial anterior."""
             x, y, w, h = item["box"]
             cx, cy = x + w / 2, y + h / 2
             center_distance = ((cx-pcx)**2 + (cy-pcy)**2) ** 0.5
@@ -637,6 +664,7 @@ class MainWindow(QMainWindow):
         return candidate
 
     def closeEvent(self, event):
+        """Libera câmera, reprodução e executor ao fechar a janela."""
         self.timer.stop()
         if self.cap is not None: self.cap.release()
         self.music.stop()
@@ -645,6 +673,7 @@ class MainWindow(QMainWindow):
 
 
 def main():
+    """Cria a aplicação Qt, exibe a janela principal e executa seu loop de eventos."""
     app = QApplication(sys.argv)
     window = MainWindow(); window.show()
     sys.exit(app.exec())

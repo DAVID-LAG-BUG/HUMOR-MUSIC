@@ -18,6 +18,7 @@ LEGACY_PROFILE_ID = "__legacy__"
 
 
 def profile_id_for_name(name: str) -> str:
+    """Normaliza um nome para uso como identificador seguro de diretório."""
     normalized = unicodedata.normalize("NFKC", name).strip()
     safe_name = "".join(character if character.isalnum() or character in " _-" else "_" for character in normalized)
     safe_name = re.sub(r"\s+", "_", safe_name).strip("._-")
@@ -27,6 +28,7 @@ def profile_id_for_name(name: str) -> str:
 
 
 def _profile_directory(profile_id: str | None = None) -> Path:
+    """Resolve o diretório do perfil e rejeita identificadores fora do formato esperado."""
     if profile_id == LEGACY_PROFILE_ID:
         return cfg.PROFILE_DIR
     if profile_id is None:
@@ -41,6 +43,7 @@ def _profile_directory(profile_id: str | None = None) -> Path:
 
 
 def _profile_files(profile_id: str | None = None):
+    """Retorna os caminhos de diretório, fotos, embeddings e metadados do perfil."""
     directory = _profile_directory(profile_id)
     if profile_id == LEGACY_PROFILE_ID or profile_id is None:
         return directory, cfg.PHOTOS_DIR, cfg.EMBEDDINGS_FILE, cfg.METADATA_FILE
@@ -48,6 +51,7 @@ def _profile_files(profile_id: str | None = None):
 
 
 def profile_exists(profile_id: str | None = None) -> bool:
+    """Indica se o perfil selecionado possui metadados e embeddings armazenados."""
     if profile_id is None:
         profile_id = get_active_profile_id()
         if profile_id is None and cfg.PROFILE_DIR.exists():
@@ -59,6 +63,7 @@ def profile_exists(profile_id: str | None = None) -> bool:
 
 
 def list_profiles() -> list[dict]:
+    """Lista perfis completos, incluindo cadastros legados compatíveis."""
     profiles = []
     if cfg.PROFILES_DIR.exists():
         for directory in sorted(cfg.PROFILES_DIR.iterdir(), key=lambda item: item.name.casefold()):
@@ -98,6 +103,7 @@ def list_profiles() -> list[dict]:
 
 
 def get_active_profile_id() -> str | None:
+    """Lê o identificador ativo e retorna None se o arquivo ou perfil for inválido."""
     if not cfg.ACTIVE_PROFILE_FILE.exists():
         return None
     try:
@@ -111,6 +117,7 @@ def get_active_profile_id() -> str | None:
 
 
 def set_active_profile(profile_id: str | None) -> None:
+    """Seleciona um perfil de forma atômica ou remove a seleção quando recebe None."""
     if profile_id is not None and not profile_exists(profile_id):
         raise FileNotFoundError("O perfil selecionado não existe ou está incompleto.")
     cfg.ACTIVE_PROFILE_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -123,6 +130,7 @@ def set_active_profile(profile_id: str | None) -> None:
 
 
 def load_profile(profile_id: str | None = None):
+    """Carrega metadados e embeddings do perfil indicado ou do perfil ativo."""
     if profile_id is None:
         profile_id = get_active_profile_id()
         if profile_id is None and profile_exists(LEGACY_PROFILE_ID):
@@ -137,6 +145,7 @@ def load_profile(profile_id: str | None = None):
 
 
 def save_profile(name: str, photos_by_pose: dict, embeddings_by_pose: dict, profile_id: str | None = None):
+    """Valida e grava fotos, embeddings e metadados preservando o cadastro anterior em falhas."""
     all_embeddings = []
     counts = {}
     for pose, photos in photos_by_pose.items():
@@ -208,6 +217,7 @@ def save_profile(name: str, photos_by_pose: dict, embeddings_by_pose: dict, prof
 
 
 def delete_profile(profile_id: str | None = None):
+    """Remove um perfil e limpa a seleção ativa quando ela aponta para esse perfil."""
     if profile_id is None:
         profile_id = get_active_profile_id() or (LEGACY_PROFILE_ID if cfg.PROFILE_DIR.exists() else None)
     if profile_id is None:

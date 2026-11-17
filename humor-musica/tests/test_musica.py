@@ -10,7 +10,10 @@ from reconhecimento_facial.musica import MusicController
 
 
 class EmotionAverageTests(unittest.TestCase):
+    """Verifica seleção de faixas, médias emocionais e confirmação ao fim da música."""
+
     def test_random_track_is_selected_from_project_emotion_playlist(self):
+        """Confirma que uma faixa aleatória é escolhida na pasta da emoção correta."""
         with tempfile.TemporaryDirectory() as temporary_directory:
             music_dir = Path(temporary_directory)
             emotion_dir = music_dir / "feliz"
@@ -31,6 +34,7 @@ class EmotionAverageTests(unittest.TestCase):
             self.assertEqual(set(choose.call_args.args[0]), {first_track, second_track})
 
     def test_average_uses_all_one_second_samples(self):
+        """Confirma que a média inclui todas as amostras e identifica a emoção dominante."""
         samples = [
             {"happy": 80.0, "sad": 20.0},
             {"happy": 20.0, "sad": 80.0},
@@ -43,9 +47,11 @@ class EmotionAverageTests(unittest.TestCase):
         self.assertEqual(max(averages, key=averages.get), "happy")
 
     def test_average_returns_none_without_samples(self):
+        """Confirma que uma lista vazia não produz média emocional."""
         self.assertIsNone(MusicController.average([]))
 
     def test_track_end_uses_dominant_average_and_requests_identity_confirmation(self):
+        """Confirma que o fim da faixa seleciona a emoção média e revalida a identidade."""
         music = SimpleNamespace(
             samples=[{"happy": 70.0, "sad": 30.0}, {"happy": 20.0, "sad": 80.0}],
             average=MusicController.average,
@@ -73,6 +79,7 @@ class EmotionAverageTests(unittest.TestCase):
         self.assertEqual(identity_requests[0], (detections, frame, 12.0, 0.5, False))
 
     def test_track_end_without_person_does_not_request_next_track(self):
+        """Confirma que nenhuma faixa seguinte é solicitada sem pessoa detectada."""
         music = SimpleNamespace(
             samples=[{"happy": 100.0}],
             average=MusicController.average,
