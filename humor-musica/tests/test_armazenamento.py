@@ -19,7 +19,10 @@ from reconhecimento_facial.armazenamento import (
 
 
 class SaveProfileTests(unittest.TestCase):
+    """Verifica persistência, seleção, substituição e remoção de perfis."""
+
     def test_named_profiles_are_independent_selectable_and_removable(self):
+        """Confirma que perfis nomeados são independentes, selecionáveis e removíveis."""
         with tempfile.TemporaryDirectory() as temporary_directory:
             data_dir = Path(temporary_directory)
             with patch.multiple(
@@ -63,6 +66,7 @@ class SaveProfileTests(unittest.TestCase):
                 self.assertEqual(list_profiles(), [])
 
     def test_successful_replacement_uses_new_profile(self):
+        """Confirma que um cadastro substituído passa a conter fotos e dados novos."""
         with tempfile.TemporaryDirectory() as temporary_directory:
             profile_dir = Path(temporary_directory) / "pessoa_cadastrada"
             photos_dir = profile_dir / "fotos"
@@ -94,6 +98,7 @@ class SaveProfileTests(unittest.TestCase):
                 self.assertTrue((photos_dir / "frontal" / "001.jpg").exists())
 
     def test_failed_replacement_preserves_existing_profile(self):
+        """Confirma que dados incompletos não substituem um perfil válido existente."""
         with tempfile.TemporaryDirectory() as temporary_directory:
             profile_dir = Path(temporary_directory) / "pessoa_cadastrada"
             photos_dir = profile_dir / "fotos"
@@ -120,6 +125,7 @@ class SaveProfileTests(unittest.TestCase):
                 self.assertTrue(embeddings_file.exists())
 
     def test_write_failure_preserves_existing_profile(self):
+        """Confirma que uma falha ao gravar fotos preserva o perfil anterior."""
         with tempfile.TemporaryDirectory() as temporary_directory:
             profile_dir = Path(temporary_directory) / "pessoa_cadastrada"
             photos_dir = profile_dir / "fotos"

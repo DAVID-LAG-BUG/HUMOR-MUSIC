@@ -14,6 +14,7 @@ POSE_INSTRUCTIONS = {
 
 
 def pose_matches(pose_name, yaw, pitch):
+    """Verifica se yaw e pitch estimados correspondem à pose de cadastro solicitada."""
     # Os sinais de yaw/pitch dependem da câmera/modelo; limiares tolerantes são ajustáveis.
     if pose_name == "frontal":
         return abs(yaw) <= 12 and abs(pitch) <= 12
@@ -27,6 +28,7 @@ def pose_matches(pose_name, yaw, pitch):
 
 
 def image_quality_ok(crop):
+    """Rejeita recortes vazios ou com nitidez abaixo do limiar de Laplaciano."""
     if crop is None or crop.size == 0:
         return False
     gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
