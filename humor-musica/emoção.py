@@ -23,9 +23,8 @@ ALTURA_CAMERA = 1080
 # Detector mais robusto para rostos pequenos ou fora de posição frontal.
 DETECTOR = "retinaface"
 
-# Coloque suas músicas em subpastas com estes nomes:
-# ~/Músicas/Emocoes/feliz, triste, raiva, medo, nojo, surpresa, neutro
-PASTA_MUSICAS = Path.home() / "Músicas" / "Emocoes"
+# Coloque suas músicas nas subpastas correspondentes dentro de MUSICAS/.
+PASTA_MUSICAS = Path(__file__).resolve().parent / "MUSICAS"
 EXTENSOES_AUDIO = {".mp3", ".ogg", ".wav", ".flac", ".m4a", ".opus", ".aac"}
 
 

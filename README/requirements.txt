@@ -1,3 +1,0 @@
-deepface
-opencv-contrib-python-headless<5
-opencv-contrib-python<5
