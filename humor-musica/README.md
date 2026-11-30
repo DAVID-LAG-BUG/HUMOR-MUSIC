@@ -119,6 +119,8 @@ MUSICAS/
 
 Cada pasta pode conter uma ou mais faixas. Quando houver mais de uma, o programa escolhe uma delas aleatoriamente. O `mpv` precisa estar no `PATH` antes de iniciar o aplicativo.
 
+As faixas são arquivos locais e não são distribuídas neste repositório. Inclua somente músicas que você tenha autorização para redistribuir. Fotografias, embeddings e cadastros biométricos também são locais e nunca devem ser publicados.
+
 ## 6. Executar o aplicativo
 
 No Windows, a partir do PowerShell na pasta do projeto:

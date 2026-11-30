@@ -6,3 +6,7 @@ __pycache__/
 .DadosFaciais/
 dados_faciais/*
 !dados_faciais/.gitkeep
+MUSICAS/*/*
+!MUSICAS/*/.gitkeep
+*_screenshot_*.png
+*_screenshuytrdot_*.png
