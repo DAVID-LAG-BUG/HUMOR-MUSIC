@@ -3,9 +3,12 @@ __pycache__/
 *.py[cod]
 .cache/
 .DS_Store
+.directory
 .DadosFaciais/
 dados_faciais/*
 !dados_faciais/.gitkeep
+MUSICAS/*
+!MUSICAS/*/
 MUSICAS/*/*
 !MUSICAS/*/.gitkeep
 *_screenshot_*.png
