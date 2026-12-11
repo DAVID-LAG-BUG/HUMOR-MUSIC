@@ -17,6 +17,19 @@ from . import configuracoes as cfg
 LEGACY_PROFILE_ID = "__legacy__"
 
 
+def _secure_directory(directory: Path) -> None:
+    """Cria um diretório e restringe seu acesso ao usuário atual em POSIX."""
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if os.name == "posix":
+        directory.chmod(0o700)
+
+
+def _secure_file(file_path: Path) -> None:
+    """Restringe arquivos biométricos ao usuário atual em POSIX."""
+    if os.name == "posix":
+        file_path.chmod(0o600)
+
+
 def profile_id_for_name(name: str) -> str:
     """Normaliza um nome para uso como identificador seguro de diretório."""
     normalized = unicodedata.normalize("NFKC", name).strip()
@@ -58,7 +71,14 @@ def profile_exists(profile_id: str | None = None) -> bool:
             profile_id = LEGACY_PROFILE_ID
     if profile_id is None:
         return False
-    _, _, embeddings_file, metadata_file = _profile_files(profile_id)
+    directory, _, embeddings_file, metadata_file = _profile_files(profile_id)
+    if directory.exists():
+        if profile_id == LEGACY_PROFILE_ID:
+            _secure_directory(directory.parent)
+        else:
+            _secure_directory(directory.parent.parent)
+            _secure_directory(directory.parent)
+        _secure_directory(directory)
     return metadata_file.exists() and embeddings_file.exists()
 
 
@@ -66,9 +86,12 @@ def list_profiles() -> list[dict]:
     """Lista perfis completos, incluindo cadastros legados compatíveis."""
     profiles = []
     if cfg.PROFILES_DIR.exists():
+        _secure_directory(cfg.PROFILES_DIR.parent)
+        _secure_directory(cfg.PROFILES_DIR)
         for directory in sorted(cfg.PROFILES_DIR.iterdir(), key=lambda item: item.name.casefold()):
             if not directory.is_dir():
                 continue
+            _secure_directory(directory)
             metadata_file = directory / "cadastro.json"
             embeddings_file = directory / "embeddings.npz"
             if not metadata_file.exists() or not embeddings_file.exists():
@@ -87,6 +110,8 @@ def list_profiles() -> list[dict]:
             })
 
     if cfg.PROFILE_DIR.exists() and (cfg.PROFILE_DIR / "cadastro.json").exists() and (cfg.PROFILE_DIR / "embeddings.npz").exists():
+        _secure_directory(cfg.PROFILE_DIR.parent)
+        _secure_directory(cfg.PROFILE_DIR)
         try:
             metadata = json.loads((cfg.PROFILE_DIR / "cadastro.json").read_text(encoding="utf-8"))
             if not isinstance(metadata, dict):
@@ -106,6 +131,8 @@ def get_active_profile_id() -> str | None:
     """Lê o identificador ativo e retorna None se o arquivo ou perfil for inválido."""
     if not cfg.ACTIVE_PROFILE_FILE.exists():
         return None
+    _secure_directory(cfg.ACTIVE_PROFILE_FILE.parent)
+    _secure_file(cfg.ACTIVE_PROFILE_FILE)
     try:
         data = json.loads(cfg.ACTIVE_PROFILE_FILE.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
@@ -120,13 +147,23 @@ def set_active_profile(profile_id: str | None) -> None:
     """Seleciona um perfil de forma atômica ou remove a seleção quando recebe None."""
     if profile_id is not None and not profile_exists(profile_id):
         raise FileNotFoundError("O perfil selecionado não existe ou está incompleto.")
-    cfg.ACTIVE_PROFILE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    _secure_directory(cfg.ACTIVE_PROFILE_FILE.parent)
     if profile_id is None:
         cfg.ACTIVE_PROFILE_FILE.unlink(missing_ok=True)
         return
-    temporary = cfg.ACTIVE_PROFILE_FILE.with_suffix(".tmp")
-    temporary.write_text(json.dumps({"perfil_ativo": profile_id}, indent=2), encoding="utf-8")
-    os.replace(temporary, cfg.ACTIVE_PROFILE_FILE)
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{cfg.ACTIVE_PROFILE_FILE.name}-", dir=cfg.ACTIVE_PROFILE_FILE.parent
+    )
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as destination:
+            json.dump({"perfil_ativo": profile_id}, destination, indent=2)
+            destination.flush()
+            os.fsync(destination.fileno())
+        os.replace(temporary, cfg.ACTIVE_PROFILE_FILE)
+    finally:
+        temporary.unlink(missing_ok=True)
+    _secure_file(cfg.ACTIVE_PROFILE_FILE)
 
 
 def load_profile(profile_id: str | None = None):
@@ -177,7 +214,11 @@ def save_profile(name: str, photos_by_pose: dict, embeddings_by_pose: dict, prof
         profile_dir, photos_dir, embeddings_file, metadata_file = _profile_files(profile_id)
     metadata["profile_id"] = profile_id
     parent = profile_dir.parent
-    parent.mkdir(parents=True, exist_ok=True)
+    if profile_id is None:
+        _secure_directory(parent)
+    else:
+        _secure_directory(parent.parent)
+        _secure_directory(parent)
     staging_dir = Path(tempfile.mkdtemp(prefix=f".{profile_dir.name}-tmp-", dir=parent))
     backup_dir = None
     try:
@@ -186,16 +227,19 @@ def save_profile(name: str, photos_by_pose: dict, embeddings_by_pose: dict, prof
         metadata_relative = metadata_file.relative_to(profile_dir)
         for pose, photos in photos_by_pose.items():
             folder = staging_dir / photos_relative / pose
-            folder.mkdir(parents=True, exist_ok=True)
+            _secure_directory(folder)
             for index, image in enumerate(photos, start=1):
                 import cv2
                 path = folder / f"{index:03d}.jpg"
                 if not cv2.imwrite(str(path), image):
                     raise OSError(f"Não foi possível salvar {path}")
+                _secure_file(path)
         np.savez_compressed(staging_dir / embeddings_relative, embeddings=embedding_array)
+        _secure_file(staging_dir / embeddings_relative)
         (staging_dir / metadata_relative).write_text(
             json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8"
         )
+        _secure_file(staging_dir / metadata_relative)
 
         if profile_dir.exists():
             backup_dir = Path(tempfile.mkdtemp(prefix=f".{profile_dir.name}-backup-", dir=parent))

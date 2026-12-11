@@ -1,4 +1,6 @@
 import json
+import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,6 +15,7 @@ from reconhecimento_facial.armazenamento import (
     list_profiles,
     load_profile,
     profile_id_for_name,
+    profile_exists,
     save_profile,
     set_active_profile,
 )
@@ -20,6 +23,33 @@ from reconhecimento_facial.armazenamento import (
 
 class SaveProfileTests(unittest.TestCase):
     """Verifica persistência, seleção, substituição e remoção de perfis."""
+
+    def test_existing_profile_permissions_are_restricted_when_checked(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            data_dir = Path(temporary_directory) / "dados_faciais"
+            profiles_dir = data_dir / "perfis"
+            profile_dir = profiles_dir / "Perfil_Antigo"
+            profile_dir.mkdir(parents=True)
+            (profile_dir / "cadastro.json").write_text("{}", encoding="utf-8")
+            with (profile_dir / "embeddings.npz").open("wb") as embeddings_file:
+                np.savez_compressed(embeddings_file, embeddings=np.ones((1, 3), dtype=np.float32))
+
+            with patch.multiple(
+                cfg,
+                DATA_DIR=data_dir,
+                PROFILES_DIR=profiles_dir,
+                ACTIVE_PROFILE_FILE=data_dir / "perfil_ativo.json",
+                PROFILE_DIR=data_dir / "pessoa_cadastrada",
+                PHOTOS_DIR=data_dir / "pessoa_cadastrada" / "fotos",
+                EMBEDDINGS_FILE=data_dir / "pessoa_cadastrada" / "embeddings.npz",
+                METADATA_FILE=data_dir / "pessoa_cadastrada" / "cadastro.json",
+            ):
+                self.assertTrue(profile_exists("Perfil_Antigo"))
+
+            if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(data_dir.stat().st_mode), 0o700)
+                self.assertEqual(stat.S_IMODE(profiles_dir.stat().st_mode), 0o700)
+                self.assertEqual(stat.S_IMODE(profile_dir.stat().st_mode), 0o700)
 
     def test_named_profiles_are_independent_selectable_and_removable(self):
         """Confirma que perfis nomeados são independentes, selecionáveis e removíveis."""
@@ -55,6 +85,13 @@ class SaveProfileTests(unittest.TestCase):
                 self.assertEqual(metadata["nome"], "João Silva")
                 np.testing.assert_array_equal(embeddings, [[2.0, 2.0, 2.0]])
                 self.assertEqual({profile["id"] for profile in list_profiles()}, {ana_id, joao_id})
+                if os.name == "posix":
+                    profile_dir = data_dir / "perfis" / joao_id
+                    self.assertEqual(stat.S_IMODE(data_dir.stat().st_mode), 0o700)
+                    self.assertEqual(stat.S_IMODE((data_dir / "perfis").stat().st_mode), 0o700)
+                    self.assertEqual(stat.S_IMODE(profile_dir.stat().st_mode), 0o700)
+                    self.assertEqual(stat.S_IMODE((profile_dir / "cadastro.json").stat().st_mode), 0o600)
+                    self.assertEqual(stat.S_IMODE((data_dir / "perfil_ativo.json").stat().st_mode), 0o600)
 
                 delete_profile(ana_id)
                 self.assertEqual([profile["id"] for profile in list_profiles()], [joao_id])

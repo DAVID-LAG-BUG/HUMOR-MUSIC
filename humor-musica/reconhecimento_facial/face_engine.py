@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import hashlib
+import os
+import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -23,12 +26,47 @@ MODEL_POINTS = np.array([
 def ensure_yunet_model() -> Path:
     """Garante que o modelo ONNX do YuNet exista localmente, baixando-o se necessário."""
     cfg.YUNET_MODEL.parent.mkdir(parents=True, exist_ok=True)
-    if not cfg.YUNET_MODEL.exists():
-        print("Baixando modelo YuNet para detecção facial (primeira execução)...")
-        request = urllib.request.Request(cfg.YUNET_URL, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(request, timeout=60) as response:
-            cfg.YUNET_MODEL.write_bytes(response.read())
+    if cfg.YUNET_MODEL.exists():
+        _validate_yunet_model(cfg.YUNET_MODEL)
+        return cfg.YUNET_MODEL
+
+    print("Baixando modelo YuNet para detecção facial (primeira execução)...")
+    request = urllib.request.Request(cfg.YUNET_URL, headers={"User-Agent": "Humor-Musica"})
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=".yunet-", suffix=".tmp", dir=cfg.YUNET_MODEL.parent
+    )
+    temporary_path = Path(temporary_name)
+    digest = hashlib.sha256()
+    total_bytes = 0
+    try:
+        with os.fdopen(descriptor, "wb") as destination:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                while chunk := response.read(64 * 1024):
+                    total_bytes += len(chunk)
+                    if total_bytes > cfg.MAX_YUNET_MODEL_BYTES:
+                        raise ValueError("O arquivo do modelo YuNet excede o tamanho permitido.")
+                    digest.update(chunk)
+                    destination.write(chunk)
+            destination.flush()
+            os.fsync(destination.fileno())
+        if digest.hexdigest() != cfg.YUNET_SHA256:
+            raise ValueError("O hash do modelo YuNet não corresponde ao modelo esperado.")
+        os.replace(temporary_path, cfg.YUNET_MODEL)
+    finally:
+        temporary_path.unlink(missing_ok=True)
     return cfg.YUNET_MODEL
+
+
+def _validate_yunet_model(model_path: Path) -> None:
+    """Rejeita modelos locais vazios, grandes demais ou diferentes do modelo fixado."""
+    if not 0 < model_path.stat().st_size <= cfg.MAX_YUNET_MODEL_BYTES:
+        raise ValueError("O tamanho do modelo YuNet é inválido.")
+    digest = hashlib.sha256()
+    with model_path.open("rb") as model_file:
+        for chunk in iter(lambda: model_file.read(64 * 1024), b""):
+            digest.update(chunk)
+    if digest.hexdigest() != cfg.YUNET_SHA256:
+        raise ValueError("O hash do modelo YuNet não corresponde ao modelo esperado.")
 
 
 class FaceEngine:

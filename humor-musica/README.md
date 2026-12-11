@@ -165,7 +165,7 @@ dados_faciais/
 			└── frontal/
 ```
 
-As fotografias e embeddings são dados biométricos sensíveis. Cadastre somente com consentimento explícito, restrinja o acesso a `dados_faciais/` e remova perfis quando não forem mais necessários. O armazenamento local não substitui uma avaliação de conformidade com a LGPD.
+As fotografias e embeddings são dados biométricos sensíveis. Cadastre somente com consentimento explícito e remova perfis quando não forem mais necessários. Em sistemas POSIX, o aplicativo restringe `dados_faciais/` ao usuário atual; no Windows, o acesso segue as permissões da pasta e da conta. O armazenamento local não substitui uma avaliação de conformidade com a LGPD.
 
 ## 9. Documentação do código e testes
 
